@@ -16,7 +16,7 @@ PHONEBOX_BRIDGE_PORT = 8767
 
 
 class PhoneBoxBridge(QObject):
-    """Accept authenticated sync commands from PhoneBox on this computer only."""
+    """Accept authenticated sync, light and scene commands from this computer only."""
 
     action_requested = Signal(str)
 
@@ -48,11 +48,25 @@ class PhoneBoxBridge(QObject):
                     self._reply(401, {"error": "unauthorized"})
                     return
                 action = urlsplit(self.path).path.removeprefix("/api/").strip("/")
-                if action not in {"start", "stop", "toggle"}:
+                if action in {"start", "stop", "toggle"}:
+                    owner.action_requested.emit(action)
+                    self._reply(202, {"accepted": action})
+                    return
+                if action.startswith("action/"):
+                    try:
+                        action_id = int(action.split("/", 1)[1])
+                    except (TypeError, ValueError):
+                        self._reply(400, {"error": "action must be an integer"})
+                        return
+                    if not 1 <= action_id <= 11:
+                        self._reply(400, {"error": "action is outside the allowed range"})
+                        return
+                    owner.action_requested.emit(f"widget:{action_id}")
+                    self._reply(202, {"accepted": action_id})
+                    return
+                else:
                     self._reply(404, {"error": "unknown action"})
                     return
-                owner.action_requested.emit(action)
-                self._reply(202, {"accepted": action})
 
         self.server = ThreadingHTTPServer((PHONEBOX_BRIDGE_HOST, PHONEBOX_BRIDGE_PORT), Handler)
         self.server.daemon_threads = True
