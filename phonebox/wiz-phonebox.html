@@ -1,28 +1,29 @@
 <style>
   :root { color-scheme: dark; font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
-  html, body { margin: 0; min-height: 100%; background: transparent; color: #f8f5ff; }
-  .card { box-sizing: border-box; min-height: 100%; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
-  .heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .name { font-size: 18px; font-weight: 700; letter-spacing: .02em; }
-  .state { border-radius: 999px; padding: 5px 9px; background: #373342; color: #c9c3d4; font-size: 11px; font-weight: 700; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; color: #f8f5ff; }
+  .card { box-sizing: border-box; height: 100%; min-height: 0; padding: 8px; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+  .heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0; }
+  .name { font-size: 16px; font-weight: 700; letter-spacing: .01em; }
+  .state { border-radius: 999px; padding: 4px 7px; background: #373342; color: #c9c3d4; font-size: 10px; font-weight: 700; }
   .state.on { background: #153d31; color: #79e7bd; }
   .state.off { background: #3a3445; color: #c9c3d4; }
-  .sub { color: #aaa3b7; font-size: 12px; }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .metric { min-width: 0; border-radius: 10px; padding: 9px; background: #25222e; }
-  .label { display: block; color: #aaa3b7; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
-  .value { display: block; margin-top: 3px; font-size: 18px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .actions { display: flex; gap: 8px; margin-top: auto; }
-  button { flex: 1; min-height: 40px; border: 0; border-radius: 10px; background: #7052b5; color: white; font: inherit; font-weight: 700; }
+  .sub { color: #aaa3b7; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; flex-shrink: 0; }
+  .metric { min-width: 0; border-radius: 8px; padding: 6px; background: #25222e; }
+  .label { display: block; color: #aaa3b7; font-size: 9px; text-transform: uppercase; letter-spacing: .05em; }
+  .value { display: block; margin-top: 2px; font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .actions { position: sticky; bottom: 0; z-index: 1; display: flex; gap: 6px; margin-top: auto; padding: 4px 0; flex-shrink: 0; background: #17151e; }
+  button { flex: 1; min-width: 0; min-height: 35px; border: 0; border-radius: 8px; background: #7052b5; color: white; font: inherit; font-size: 12px; font-weight: 700; }
   button.stop { background: #383342; color: #e8e3ef; }
-  .section-title { color: #aaa3b7; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
-  .lights { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  .light-key, .scene-key { min-width: 0; min-height: 34px; padding: 5px; border: 1px solid #4a4358; background: #25222e; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .section-title { color: #aaa3b7; font-size: 9px; line-height: 1; text-transform: uppercase; letter-spacing: .06em; flex-shrink: 0; }
+  .lights { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; flex-shrink: 0; }
+  .light-key, .scene-key { box-sizing: border-box; min-width: 0; min-height: 30px; padding: 4px 6px; border: 1px solid #4a4358; border-radius: 8px; background: #25222e; color: #f8f5ff; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .light-key.on { border-color: #5dcda5; color: #8be9c5; }
   .light-key:disabled, .scene-key:disabled { opacity: .4; }
-  .scenes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+  .scenes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; flex-shrink: 0; }
+  .scene-key { min-height: 31px; font-size: 10.5px; }
   button:active { opacity: .75; }
-  .hint { color: #817a8c; font-size: 10px; text-align: center; }
+  .hint { color: #817a8c; font-size: 9px; line-height: 1.1; text-align: center; flex-shrink: 0; }
 </style>
 <div class="card">
   <div class="heading"><div class="name">WiZ Ambient Sync</div><div class="state off" id="state">WAITING</div></div>
@@ -86,8 +87,8 @@
     });
     byId('hint').textContent = running ? 'Light toggles work during sync; stop sync to apply a scene.' : 'PhoneBox shortcuts run these controls on the paired computer.';
   }
-  byId('start').addEventListener('click', () => phonebox.run('wiz-start'));
-  byId('stop').addEventListener('click', () => phonebox.run('wiz-stop'));
+  byId('start').addEventListener('click', () => phonebox.run('start-wiz-sync'));
+  byId('stop').addEventListener('click', () => phonebox.run('stop-wiz-sync'));
   phonebox.on('push', update);
   if (phonebox.data && phonebox.data.push) update(phonebox.data.push);
 </script>
