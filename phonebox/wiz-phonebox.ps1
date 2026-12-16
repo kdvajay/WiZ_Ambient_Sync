@@ -1,7 +1,9 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("start", "stop")]
-    [string]$Action
+    [ValidateSet("start", "stop", "action")]
+    [string]$Action,
+
+    [int]$Value
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,5 +19,12 @@ if ([string]::IsNullOrWhiteSpace($token)) {
 }
 
 $headers = @{ Authorization = "Bearer $token" }
-$uri = "http://127.0.0.1:8767/api/$Action"
+if ($Action -eq "action") {
+    if ($Value -lt 1 -or $Value -gt 11) {
+        throw "Action value must be between 1 and 11."
+    }
+    $uri = "http://127.0.0.1:8767/api/action/$Value"
+} else {
+    $uri = "http://127.0.0.1:8767/api/$Action"
+}
 Invoke-RestMethod -Method Post -Uri $uri -Headers $headers -TimeoutSec 3 | Out-Null

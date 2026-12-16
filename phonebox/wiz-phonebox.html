@@ -15,6 +15,12 @@
   .actions { display: flex; gap: 8px; margin-top: auto; }
   button { flex: 1; min-height: 40px; border: 0; border-radius: 10px; background: #7052b5; color: white; font: inherit; font-weight: 700; }
   button.stop { background: #383342; color: #e8e3ef; }
+  .section-title { color: #aaa3b7; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+  .lights { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .light-key, .scene-key { min-width: 0; min-height: 34px; padding: 5px; border: 1px solid #4a4358; background: #25222e; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .light-key.on { border-color: #5dcda5; color: #8be9c5; }
+  .light-key:disabled, .scene-key:disabled { opacity: .4; }
+  .scenes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
   button:active { opacity: .75; }
   .hint { color: #817a8c; font-size: 10px; text-align: center; }
 </style>
@@ -27,11 +33,22 @@
     <div class="metric"><span class="label">Energy</span><span class="value" id="energy">—</span></div>
     <div class="metric"><span class="label">Impact</span><span class="value" id="impact">—</span></div>
   </div>
+  <div class="section-title">Lights · tap to toggle</div>
+  <div class="lights" id="lights"></div>
+  <div class="section-title">Scenes · all configured lights</div>
+  <div class="scenes" id="scenes"></div>
   <div class="actions"><button id="start">Start sync</button><button class="stop" id="stop">Stop</button></div>
-  <div class="hint">PhoneBox shortcuts run these controls on the paired computer.</div>
+  <div class="hint" id="hint">PhoneBox shortcuts run these controls on the paired computer.</div>
 </div>
 <script>
   const byId = id => document.getElementById(id);
+  const ACTION_SHORTCUT = 'wiz-action';
+  const pendingUntil = {};
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function runAction(id) {
+    pendingUntil[id] = Date.now() + 4500;
+    phonebox.run(ACTION_SHORTCUT, Number(id));
+  }
   function update(source) {
     const item = source && ((source.items && source.items['wiz-sync']) || source['wiz-sync']);
     const data = item && item.data ? item.data : item;
@@ -44,6 +61,30 @@
     byId('brightness').textContent = data.brightness == null ? '—' : String(data.brightness) + '%';
     byId('energy').textContent = data.energy == null ? '—' : String(data.energy) + '%';
     byId('impact').textContent = data.impact || '—';
+    const lights = byId('lights');
+    clear(lights);
+    (Array.isArray(data.lights) ? data.lights : []).filter(light => light.configured).forEach(light => {
+      const button = document.createElement('button');
+      button.className = 'light-key' + (light.on === true ? ' on' : '');
+      const state = light.on === true ? 'ON' : light.on === false ? 'OFF' : (light.online ? '…' : '');
+      button.textContent = light.name + (state ? ' · ' + state : '');
+      button.title = button.textContent;
+      button.disabled = Date.now() < (pendingUntil[light.id] || 0);
+      button.addEventListener('click', () => runAction(light.id));
+      lights.appendChild(button);
+    });
+    if (!lights.childElementCount) lights.textContent = 'Configure lights in WiZ Ambient Sync';
+    const scenes = byId('scenes');
+    clear(scenes);
+    (Array.isArray(data.scenes) ? data.scenes : []).forEach(scene => {
+      const button = document.createElement('button');
+      button.className = 'scene-key';
+      button.textContent = scene.name;
+      button.disabled = running || Date.now() < (pendingUntil[scene.id] || 0);
+      button.addEventListener('click', () => runAction(scene.id));
+      scenes.appendChild(button);
+    });
+    byId('hint').textContent = running ? 'Light toggles work during sync; stop sync to apply a scene.' : 'PhoneBox shortcuts run these controls on the paired computer.';
   }
   byId('start').addEventListener('click', () => phonebox.run('wiz-start'));
   byId('stop').addEventListener('click', () => phonebox.run('wiz-stop'));

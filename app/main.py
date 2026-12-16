@@ -165,6 +165,26 @@ class DeviceControlWorker(QThread):
         async def execute():
             light = wizlight(self.ip)
             try:
+                request = json.dumps({"method": "getPilot", "params": {}}).encode("utf-8")
+                def query_pilot():
+                    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    sock.settimeout(3.0)
+                    try:
+                        sock.sendto(request, (self.ip, 38899))
+                        payload, _ = sock.recvfrom(4096)
+                        response = json.loads(payload.decode("utf-8"))
+                        result = response.get("result")
+                        if not isinstance(result, dict) or "state" not in result:
+                            raise RuntimeError(f"Invalid getPilot response: {response!r}")
+                        if "dimming" not in result:
+                            raise RuntimeError(f"getPilot response has no dimming field: {response!r}")
+                        return result
+                    finally:
+                        sock.close()
+
+                async def get_pilot():
+                    return await asyncio.wait_for(asyncio.to_thread(query_pilot), timeout=4.0)
+
                 # pywizlight's UDP retry window can be long on an unreachable
                 # address. Bound every optional UI operation so a worker cannot
                 # remain alive and suppress all subsequent polls indefinitely.
@@ -172,6 +192,12 @@ class DeviceControlWorker(QThread):
                     await asyncio.wait_for(light.turn_on(PilotBuilder()), timeout=4.0)
                 elif self.action == "off":
                     await asyncio.wait_for(light.turn_off(), timeout=4.0)
+                elif self.action == "toggle":
+                    current = await get_pilot()
+                    if bool(current["state"]):
+                        await asyncio.wait_for(light.turn_off(), timeout=4.0)
+                    else:
+                        await asyncio.wait_for(light.turn_on(PilotBuilder()), timeout=4.0)
                 elif self.action == "brightness":
                     level = max(1, min(100, int(self.value)))
                     await asyncio.wait_for(
@@ -201,30 +227,13 @@ class DeviceControlWorker(QThread):
                         timeout=4.0,
                     )
                 # Query the WiZ device directly rather than relying on the
-                # pywizlight PilotParser. getPilot returns state and dimming
-                # as explicit fields; dimming is already 0..100 percent.
-                request = json.dumps({"method": "getPilot", "params": {}}).encode("utf-8")
-                def query_pilot():
-                    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                    sock.settimeout(3.0)
-                    try:
-                        sock.sendto(request, (self.ip, 38899))
-                        payload, _ = sock.recvfrom(4096)
-                        response = json.loads(payload.decode("utf-8"))
-                        result = response.get("result")
-                        if not isinstance(result, dict) or "state" not in result:
-                            raise RuntimeError(f"Invalid getPilot response: {response!r}")
-                        if "dimming" not in result:
-                            raise RuntimeError(f"getPilot response has no dimming field: {response!r}")
-                        return result
-                    finally:
-                        sock.close()
-                result = await asyncio.wait_for(asyncio.to_thread(query_pilot), timeout=4.0)
+                # pywizlight PilotParser. getPilot returns the explicit state.
+                result = await get_pilot()
                 on = bool(result["state"])
                 brightness = max(0, min(100, int(round(float(result["dimming"])))) )
                 return {"ip": self.ip, "on": on, "brightness": brightness,
                         "reported_brightness": brightness, "mac": result.get("mac"),
-                        "rssi": result.get("rssi")}
+                        "rssi": result.get("rssi"), "action": self.action}
             finally:
                 close = getattr(light, "async_close", None)
                 if close:
@@ -620,6 +629,11 @@ class MainWindow(QMainWindow):
         ("motion_intensity", "Colour movement"),
         ("transition_speed", "Transition speed"),
         ("transient_strength", "Beat / transient response"),
+    ]
+    PHONEBOX_LIGHT_SLOTS = [
+        (1, "Primary bulb", "bulb_ip"),
+        (2, "Secondary bulb", "secondary_bulb_ip"),
+        (3, "WiZ strip", "strip_ip"),
     ]
 
     def __init__(self):
@@ -1653,7 +1667,7 @@ class MainWindow(QMainWindow):
                 power.setChecked(bool(controls["last_known_on"]))
                 power.blockSignals(False)
         worker = DeviceControlWorker(ip, action, value, self)
-        if action in ("on", "off"):
+        if action in ("on", "off", "toggle"):
             controls = self.device_widgets.get(ip)
             if controls:
                 controls["power"].setEnabled(False)
@@ -1693,6 +1707,8 @@ class MainWindow(QMainWindow):
         # Always refresh the Overview tile even if the Devices page controls
         # have not been constructed (or their mapping is temporarily absent).
         self.update_overview_device(ip, state=state)
+        if state.get("action") == "toggle":
+            self.set_device_enabled(ip, bool(state["on"]))
         controls = self.device_widgets.get(ip)
         if not controls:
             self.update_reported_brightness_metric()
@@ -1739,7 +1755,24 @@ class MainWindow(QMainWindow):
         devices = list(getattr(self, "overview_device_widgets", {}).values())
         online = [item for item in devices if item["status"].text() == "Online"]
         brightness = [item["last_known_brightness"] for item in online if item.get("last_known_brightness") is not None]
-        return len(online), (round(sum(brightness) / len(brightness)) if brightness else None)
+        device_config = self.config.get("device", {})
+        lights = []
+        for action_id, name, config_key in self.PHONEBOX_LIGHT_SLOTS:
+            ip = str(device_config.get(config_key, "") or "").strip()
+            controls = self.overview_device_widgets.get(ip) if ip else None
+            lights.append({
+                "id": action_id,
+                "name": name,
+                "configured": bool(ip),
+                "online": bool(controls and controls["status"].text() == "Online"),
+                "on": controls.get("last_known_on") if controls else None,
+                "brightness": controls.get("last_known_brightness") if controls else None,
+            })
+        scenes = [
+            {"id": index + 4, "name": name}
+            for index, name in enumerate(self.SCENE_PRESETS)
+        ]
+        return len(online), (round(sum(brightness) / len(brightness)) if brightness else None), lights, scenes
 
     def update_reported_brightness_metric(self):
         """Average live brightness from all currently online overview tiles."""
@@ -2249,6 +2282,36 @@ class MainWindow(QMainWindow):
                 self.start_engine()
             else:
                 self.stop_engine()
+        elif action.startswith("widget:"):
+            try:
+                self.phonebox_widget_action(int(action.split(":", 1)[1]))
+            except (TypeError, ValueError):
+                self.append_log("PhoneBox sent an invalid widget action.", "Warning")
+
+    def phonebox_widget_action(self, action_id):
+        if 1 <= action_id <= 3:
+            _, _, config_key = self.PHONEBOX_LIGHT_SLOTS[action_id - 1]
+            ip = str(self.config.get("device", {}).get(config_key, "") or "").strip()
+            if not ip:
+                self.append_log("PhoneBox light control ignored: that light has no configured address.", "Warning")
+                return
+            self.run_device_action(ip, "toggle")
+            return
+        scene_index = action_id - 4
+        scene_names = list(self.SCENE_PRESETS)
+        if not 0 <= scene_index < len(scene_names):
+            return
+        if self.process.state() != QProcess.ProcessState.NotRunning:
+            self.append_log("PhoneBox scene ignored while music sync is running. Stop sync to apply a manual scene.", "Warning")
+            return
+        if not self.configured_control_devices():
+            self.append_log("PhoneBox scene ignored: configure at least one WiZ light first.", "Warning")
+            return
+        name = scene_names[scene_index]
+        scene_id, brightness = self.SCENE_PRESETS[name]
+        self.scene_combo.setCurrentText(SCENES[scene_id])
+        self.scene_brightness.setValue(brightness)
+        self.apply_selected_scene()
 
     def publish_phonebox_status(self):
         """Send a compact snapshot to PhoneBox without blocking the UI."""
@@ -2256,7 +2319,7 @@ class MainWindow(QMainWindow):
             return
         running = self.process.state() != QProcess.ProcessState.NotRunning
         metrics = dict(self.metrics)
-        devices, reported_brightness = self.phonebox_device_snapshot()
+        devices, reported_brightness, lights, scenes = self.phonebox_device_snapshot()
         brightness = reported_brightness if reported_brightness is not None else int(metrics.get("brightness", 0))
         payload = {
             "value": "SYNCING" if running else "STOPPED",
@@ -2271,6 +2334,8 @@ class MainWindow(QMainWindow):
             "highs": round(float(metrics.get("highs", 0)) * 100),
             "impact": str(metrics.get("impact", "----")),
             "audio": str(metrics.get("audio_device", "")),
+            "lights": lights,
+            "scenes": scenes,
         }
 
         def send():
