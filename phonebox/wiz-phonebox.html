@@ -1,0 +1,52 @@
+<style>
+  :root { color-scheme: dark; font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
+  html, body { margin: 0; min-height: 100%; background: transparent; color: #f8f5ff; }
+  .card { box-sizing: border-box; min-height: 100%; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .name { font-size: 18px; font-weight: 700; letter-spacing: .02em; }
+  .state { border-radius: 999px; padding: 5px 9px; background: #373342; color: #c9c3d4; font-size: 11px; font-weight: 700; }
+  .state.on { background: #153d31; color: #79e7bd; }
+  .state.off { background: #3a3445; color: #c9c3d4; }
+  .sub { color: #aaa3b7; font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .metric { min-width: 0; border-radius: 10px; padding: 9px; background: #25222e; }
+  .label { display: block; color: #aaa3b7; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+  .value { display: block; margin-top: 3px; font-size: 18px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .actions { display: flex; gap: 8px; margin-top: auto; }
+  button { flex: 1; min-height: 40px; border: 0; border-radius: 10px; background: #7052b5; color: white; font: inherit; font-weight: 700; }
+  button.stop { background: #383342; color: #e8e3ef; }
+  button:active { opacity: .75; }
+  .hint { color: #817a8c; font-size: 10px; text-align: center; }
+</style>
+<div class="card">
+  <div class="heading"><div class="name">WiZ Ambient Sync</div><div class="state off" id="state">WAITING</div></div>
+  <div class="sub" id="sub">Waiting for the desktop app…</div>
+  <div class="grid">
+    <div class="metric"><span class="label">Lights</span><span class="value" id="devices">—</span></div>
+    <div class="metric"><span class="label">Brightness</span><span class="value" id="brightness">—</span></div>
+    <div class="metric"><span class="label">Energy</span><span class="value" id="energy">—</span></div>
+    <div class="metric"><span class="label">Impact</span><span class="value" id="impact">—</span></div>
+  </div>
+  <div class="actions"><button id="start">Start sync</button><button class="stop" id="stop">Stop</button></div>
+  <div class="hint">PhoneBox shortcuts run these controls on the paired computer.</div>
+</div>
+<script>
+  const byId = id => document.getElementById(id);
+  function update(source) {
+    const item = source && ((source.items && source.items['wiz-sync']) || source['wiz-sync']);
+    const data = item && item.data ? item.data : item;
+    if (!data || data.value == null) return;
+    const running = data.running === true || data.value === 'SYNCING';
+    byId('state').textContent = running ? 'SYNCING' : 'STOPPED';
+    byId('state').className = 'state ' + (running ? 'on' : 'off');
+    byId('sub').textContent = data.sub || 'WiZ Ambient Sync is connected';
+    byId('devices').textContent = data.devices == null ? '—' : String(data.devices);
+    byId('brightness').textContent = data.brightness == null ? '—' : String(data.brightness) + '%';
+    byId('energy').textContent = data.energy == null ? '—' : String(data.energy) + '%';
+    byId('impact').textContent = data.impact || '—';
+  }
+  byId('start').addEventListener('click', () => phonebox.run('wiz-start'));
+  byId('stop').addEventListener('click', () => phonebox.run('wiz-stop'));
+  phonebox.on('push', update);
+  if (phonebox.data && phonebox.data.push) update(phonebox.data.push);
+</script>

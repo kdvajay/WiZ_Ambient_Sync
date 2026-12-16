@@ -189,6 +189,10 @@ After building the executables, open `installer.iss` with Inno Setup 6 or run it
 
 The application keeps running in the tray when the window is closed if that option is enabled. Use **Stop** to end the active sync session and **Quit** to close the application and stop the engine.
 
+## PhoneBox integration
+
+An optional PhoneBox add-on shows live sync status and provides Start / Stop controls from a PhoneBox page. Setup instructions, the Custom HTML widget and its local shortcut helper are in [`phonebox/`](phonebox/README.md). PhoneBox's desktop agent must run on the same computer as WiZ Ambient Sync for its local control shortcuts to work.
+
 ## Configuration and tuning
 
 The shipped `app/config.json` contains the complete tuning surface. It is copied into the user's platform-specific configuration directory on first launch, where it can be edited without modifying the installation.

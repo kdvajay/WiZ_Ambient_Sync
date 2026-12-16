@@ -3,9 +3,13 @@ import json
 import os
 import re
 import shutil
+import secrets
 import socket
 import sys
+import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import mss
@@ -20,6 +24,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QSlider, QProgressBar, QFileDialog, QColorDialog, QButtonGroup, QSizePolicy, QSpacerItem, QScrollArea, QGridLayout
 )
 from pywizlight import discovery, wizlight, PilotBuilder, SCENES
+from phonebox_bridge import PhoneBoxBridge
 
 APP_NAME = "WiZ Ambient Sync Beta"
 APP_ID = "WiZAmbientSyncBeta"
@@ -628,6 +633,13 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(900, 650)
         self.config_file = config_path()
         self.config = json.loads(self.config_file.read_text(encoding="utf-8"))
+        phonebox_config = self.config.setdefault("phonebox", {})
+        if not phonebox_config.get("token"):
+            phonebox_config["token"] = secrets.token_urlsafe(32)
+            temp = self.config_file.with_suffix(".tmp")
+            temp.write_text(json.dumps(self.config, indent=4) + "\n", encoding="utf-8")
+            temp.replace(self.config_file)
+        self.phonebox_token = str(phonebox_config["token"])
         self.tuning_file = self.config_file.with_name("tuning.json")
         self.device_control_file = self.config_file.with_name("device_controls.json")
         self.tuning = self.load_tuning()
@@ -652,9 +664,18 @@ class MainWindow(QMainWindow):
             "momentum": 0.0, "motion_depth": 0.0, "pulse": 0.0,
             "impact": "----", "audio_device": "Waiting for engine…",
         }
+        self.phonebox_push_lock = threading.Lock()
         self.current_page = 0
         self.build_ui()
         self.create_tray()
+        self.phonebox_bridge = None
+        try:
+            bridge = PhoneBoxBridge(self.phonebox_token)
+            bridge.action_requested.connect(self.phonebox_action_requested)
+            bridge.start()
+            self.phonebox_bridge = bridge
+        except OSError as exc:
+            self.append_log(f"PhoneBox control bridge unavailable: {exc}", "Warning")
         # Engine telemetry can arrive faster than the GUI needs to repaint.
         # Coalesce updates to at most 10 UI refreshes per second.
         self.metrics_update_pending = False
@@ -662,6 +683,10 @@ class MainWindow(QMainWindow):
         self.metrics_ui_timer.setInterval(100)
         self.metrics_ui_timer.timeout.connect(self.flush_metric_update)
         self.metrics_ui_timer.start()
+        self.phonebox_publish_timer = QTimer(self)
+        self.phonebox_publish_timer.setInterval(1000)
+        self.phonebox_publish_timer.timeout.connect(self.publish_phonebox_status)
+        self.phonebox_publish_timer.start()
         self.autostart.toggled.connect(self.update_autostart)
         self.device_poll_timer = QTimer(self)
         self.device_poll_timer.setInterval(3500)
@@ -1710,6 +1735,12 @@ class MainWindow(QMainWindow):
         if hasattr(self, "sidebar_devices"):
             self.sidebar_devices.setText(f"{online} / {total} devices connected")
 
+    def phonebox_device_snapshot(self):
+        devices = list(getattr(self, "overview_device_widgets", {}).values())
+        online = [item for item in devices if item["status"].text() == "Online"]
+        brightness = [item["last_known_brightness"] for item in online if item.get("last_known_brightness") is not None]
+        return len(online), (round(sum(brightness) / len(brightness)) if brightness else None)
+
     def update_reported_brightness_metric(self):
         """Average live brightness from all currently online overview tiles."""
         if not hasattr(self, "overview_brightness"):
@@ -2207,6 +2238,58 @@ class MainWindow(QMainWindow):
         self.overview_spectrum.set_metrics(m)
         self.spectrum.set_metrics(m)
 
+    def phonebox_action_requested(self, action):
+        """Run a PhoneBox shortcut request on Qt's UI thread."""
+        if action == "start":
+            self.start_engine()
+        elif action == "stop":
+            self.stop_engine()
+        elif action == "toggle":
+            if self.process.state() == QProcess.ProcessState.NotRunning:
+                self.start_engine()
+            else:
+                self.stop_engine()
+
+    def publish_phonebox_status(self):
+        """Send a compact snapshot to PhoneBox without blocking the UI."""
+        if not self.phonebox_push_lock.acquire(blocking=False):
+            return
+        running = self.process.state() != QProcess.ProcessState.NotRunning
+        metrics = dict(self.metrics)
+        devices, reported_brightness = self.phonebox_device_snapshot()
+        brightness = reported_brightness if reported_brightness is not None else int(metrics.get("brightness", 0))
+        payload = {
+            "value": "SYNCING" if running else "STOPPED",
+            "sub": f"{devices} lights · {brightness}% brightness · {round(float(metrics.get('energy', 0)) * 100)}% energy",
+            "level": "ok" if running else "warn",
+            "running": running,
+            "devices": devices,
+            "brightness": brightness,
+            "energy": round(float(metrics.get("energy", 0)) * 100),
+            "bass": round(float(metrics.get("bass", 0)) * 100),
+            "mids": round(float(metrics.get("mids", 0)) * 100),
+            "highs": round(float(metrics.get("highs", 0)) * 100),
+            "impact": str(metrics.get("impact", "----")),
+            "audio": str(metrics.get("audio_device", "")),
+        }
+
+        def send():
+            try:
+                request = urllib.request.Request(
+                    "http://127.0.0.1:8765/api/push/wiz-sync?ttl=5",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(request, timeout=0.35):
+                    pass
+            except (urllib.error.URLError, TimeoutError, OSError):
+                pass
+            finally:
+                self.phonebox_push_lock.release()
+
+        threading.Thread(target=send, name="PhoneBox status push", daemon=True).start()
+
     def append_log(self, message, level="Info"):
         from datetime import datetime
         stamp = datetime.now().strftime("%H:%M:%S")
@@ -2309,12 +2392,16 @@ class MainWindow(QMainWindow):
             for worker in list(self.device_workers):
                 if worker.isRunning():
                     worker.wait(1200)
+            if self.phonebox_bridge:
+                self.phonebox_bridge.close()
             self.tray.hide()
             QApplication.quit()
 
     def quit_app(self):
         self.stop_engine()
         self.tray.hide()
+        if self.phonebox_bridge:
+            self.phonebox_bridge.close()
         QApplication.quit()
 
 
